@@ -4,14 +4,16 @@ import {
   Bell, BookOpen, ChevronRight, Cloud, Code2, Compass, Cpu, Grid2X2,
   Home, Layers3, Play, Search, Settings, Sparkles, Terminal, Trophy,
   CheckCircle2, Clock3, Lock, Flame, ArrowUpRight, MoreHorizontal,
-  ShieldCheck, UsersRound, LogOut, X, KeyRound, Video, ExternalLink
+  ShieldCheck, UsersRound, LogOut, X, Video, ExternalLink
 } from 'lucide-react';
 import './styles.css';
 import './admin.css';
 import './videos.css';
 import './auth.css';
 import './loading.css';
+import './workspace.css';
 import { isSupabaseConfigured, supabase } from './lib/supabase';
+import { fetchLearningProgress, saveLearningProgress } from './lib/learning';
 
 const paths = [
   { id: 'aws', name: 'AWS', subtitle: 'Cloud Practitioner', progress: 64, color: '#ff9900', icon: 'aws', lessons: '18 / 28 lessons', next: 'EC2 pricing models', time: '12 min', accent: '#fff3df' },
@@ -40,11 +42,6 @@ const videoCourses = [
   { id: 'zN8YNNHcaZc', provider: 'skills', level: 'Networking', duration: '2h', title: 'How the Internet Works', exam: 'Networking foundations', description: 'Switches, routers, WANs, ISPs, and the concepts beneath cloud networking.' },
 ];
 
-// Kept in .env.local (which is deliberately ignored by Git). These values are
-// intended only for local development; production authentication needs a server.
-const ADMIN_EMAIL = import.meta.env.VITE_ADMIN_EMAIL;
-const ADMIN_PASSWORD = import.meta.env.VITE_ADMIN_PASSWORD;
-
 function ProviderMark({ type, small = false }) {
   return <div className={`provider-mark ${type} ${small ? 'small' : ''}`}>
     {type === 'aws' && <><span>aws</span><i /></>}
@@ -57,17 +54,16 @@ function App({ user, onAccountSignOut }) {
   const [active, setActive] = useState('Dashboard');
   const [selectedPath, setSelectedPath] = useState('aws');
   const [toast, setToast] = useState('');
-  const [loginOpen, setLoginOpen] = useState(false);
-  const [email, setEmail] = useState('');
-  const [password, setPassword] = useState('');
-  const [loginError, setLoginError] = useState('');
-  const [isAdmin, setIsAdmin] = useState(() => sessionStorage.getItem('cloudcraft-admin') === 'true');
+  const [pathProgress, setPathProgress] = useState({});
+  const [progressReady, setProgressReady] = useState(false);
   const [videoFilter, setVideoFilter] = useState('all');
   const [activeVideo, setActiveVideo] = useState(null);
   const displayName = user?.user_metadata?.full_name || user?.email?.split('@')[0] || 'Learner';
   const firstName = displayName.split(' ')[0];
   const initials = displayName.split(' ').map(part => part[0]).join('').slice(0, 2).toUpperCase();
-  const current = paths.find(p => p.id === selectedPath);
+  const isAdmin = user?.app_metadata?.role === 'admin';
+  const visiblePaths = paths.map(path => ({ ...path, progress: pathProgress[path.id]?.progress ?? 0, lessons: pathProgress[path.id]?.progress ? `${pathProgress[path.id].progress}% complete` : 'Not started', next: pathProgress[path.id]?.current_lesson || path.next }));
+  const current = visiblePaths.find(p => p.id === selectedPath);
   const notify = (message) => {
     setToast(message);
     setTimeout(() => setToast(''), 2400);
@@ -78,23 +74,29 @@ function App({ user, onAccountSignOut }) {
     [Terminal, 'Labs'], [Trophy, 'Achievements']
   ];
 
-  const signIn = (event) => {
-    event.preventDefault();
-    if (!ADMIN_EMAIL || !ADMIN_PASSWORD) {
-      setLoginError('Admin credentials have not been configured yet.');
-      return;
-    }
-    if (email.trim().toLowerCase() !== ADMIN_EMAIL.trim().toLowerCase() || password !== ADMIN_PASSWORD) {
-      setLoginError('That email or password is not correct.');
-      return;
-    }
-    sessionStorage.setItem('cloudcraft-admin', 'true');
-    setIsAdmin(true); setLoginOpen(false); setLoginError(''); setPassword(''); setActive('Admin');
-    notify('Signed in to the admin console.');
-  };
+  useEffect(() => {
+    let activeRequest = true;
+    fetchLearningProgress(user.id).then(rows => {
+      if (!activeRequest) return;
+      setPathProgress(Object.fromEntries(rows.map(row => [row.path_id, row])));
+      setProgressReady(true);
+    }).catch(() => { if (activeRequest) { setProgressReady(true); notify('Progress will sync after the Supabase migration is applied.'); } });
+    return () => { activeRequest = false; };
+  }, [user.id]);
 
-  const signOut = () => {
-    sessionStorage.removeItem('cloudcraft-admin'); setIsAdmin(false); setActive('Dashboard'); notify('Signed out of the admin console.');
+  const advancePath = async path => {
+    const prior = pathProgress[path.id]?.progress ?? 0;
+    const nextProgress = Math.min(100, prior + 10);
+    const optimistic = { path_id: path.id, progress: nextProgress, current_lesson: path.next };
+    setPathProgress(currentProgress => ({ ...currentProgress, [path.id]: optimistic }));
+    try {
+      const saved = await saveLearningProgress({ userId: user.id, pathId: path.id, progress: nextProgress, currentLesson: path.next });
+      setPathProgress(currentProgress => ({ ...currentProgress, [path.id]: saved }));
+      notify(nextProgress === 100 ? `${path.name} completed!` : `${path.name} progress saved.`);
+    } catch {
+      setPathProgress(currentProgress => ({ ...currentProgress, [path.id]: { ...optimistic, progress: prior } }));
+      notify('Could not save progress. Apply the Supabase migration and try again.');
+    }
   };
 
   return <main className="app-shell">
@@ -104,7 +106,7 @@ function App({ user, onAccountSignOut }) {
       {isAdmin && <><p className="nav-label">MANAGEMENT</p><button onClick={() => setActive('Admin')} className={`nav-item admin-nav ${active === 'Admin' ? 'active' : ''}`}><ShieldCheck size={19}/><span>Admin console</span></button></>}</nav>
       <div className="sidebar-bottom">
         <button className="nav-item" onClick={() => notify('Settings are coming soon.')}><Settings size={19}/><span>Settings</span></button>
-        <button className="profile" onClick={() => isAdmin ? setActive('Admin') : setLoginOpen(true)}><div className="avatar">{initials}</div><div><strong>{displayName}</strong><small>{isAdmin ? 'Administrator' : 'Explorer'}</small></div>{isAdmin ? <ShieldCheck size={18}/> : <MoreHorizontal size={18}/>}</button>
+        <button className="profile" onClick={() => isAdmin ? setActive('Admin') : setActive('Settings')}><div className="avatar">{initials}</div><div><strong>{displayName}</strong><small>{isAdmin ? 'Administrator' : 'Explorer'}</small></div>{isAdmin ? <ShieldCheck size={18}/> : <MoreHorizontal size={18}/>}</button>
         <button className="nav-item signout-nav" onClick={onAccountSignOut}><LogOut size={18}/><span>Sign out</span></button>
       </div>
     </aside>
@@ -112,10 +114,10 @@ function App({ user, onAccountSignOut }) {
     <section className="content">
       <header className="topbar">
         <div className="crumb"><span>Learning</span><ChevronRight size={15}/><strong>{active}</strong></div>
-        <div className="top-actions">{isAdmin ? <button className="admin-chip" onClick={() => setActive('Admin')}><ShieldCheck size={15}/>Admin</button> : <button className="admin-chip muted" onClick={() => setLoginOpen(true)}><Lock size={14}/>Admin sign in</button>}<button className="icon-button"><Search size={20}/></button><button className="icon-button bell"><Bell size={20}/><i /></button><div className="top-avatar">{initials}</div></div>
+        <div className="top-actions">{isAdmin && <button className="admin-chip" onClick={() => setActive('Admin')}><ShieldCheck size={15}/>Admin</button>}<button className="icon-button"><Search size={20}/></button><button className="icon-button bell"><Bell size={20}/><i /></button><div className="top-avatar">{initials}</div></div>
       </header>
 
-      {active === 'Admin' && isAdmin ? <AdminConsole notify={notify} signOut={signOut} /> : <div className="page-body">
+      {active === 'Admin' && isAdmin ? <AdminConsole notify={notify} signOut={() => setActive('Dashboard')} /> : active !== 'Dashboard' ? <WorkspacePage active={active} user={user} paths={visiblePaths} onOpenPath={path => { setSelectedPath(path.id); setActive('Dashboard'); }} onAdvance={advancePath} onSignOut={onAccountSignOut} /> : <div className="page-body">
         <section className="welcome-row">
           <div><p className="eyebrow"><Sparkles size={14}/>YOUR LEARNING SPACE</p><h1>Good morning, {firstName} <span>✦</span></h1><p className="intro">You’re making great progress. Keep building your cloud foundation.</p></div>
           <div className="streak"><div className="flame"><Flame size={21} fill="currentColor" /></div><div><strong>7 day streak</strong><small>Personal best: 14 days</small></div></div>
@@ -125,21 +127,21 @@ function App({ user, onAccountSignOut }) {
           <div className="continue-card">
             <div className="continue-top"><div><p className="eyebrow orange"><Play size={13} fill="currentColor"/>CONTINUE LEARNING</p><h2>{current.name}</h2><p>{current.subtitle}</p></div><ProviderMark type={current.icon}/></div>
             <div className="lesson-block"><span className="lesson-label">UP NEXT</span><strong>{current.next}</strong><div className="lesson-meta"><Clock3 size={14}/>{current.time} lesson <span>•</span> 3 short videos</div></div>
-            <button className="resume" onClick={() => notify(`Opening “${current.next}”…`)}><Play size={16} fill="currentColor"/>Resume lesson <ChevronRight size={17}/></button>
+            <button className="resume" onClick={() => advancePath(current)}><Play size={16} fill="currentColor"/>Save & continue <ChevronRight size={17}/></button>
           </div>
           <div className="progress-card">
             <div className="card-title"><div><p className="eyebrow"><Layers3 size={14}/>YOUR PROGRESS</p><h3>Learning momentum</h3></div><button onClick={() => notify('Progress report downloaded.')}><ArrowUpRight size={18}/></button></div>
-            <div className="stats"><div><strong>27<span>h</span> 40<span>m</span></strong><small>time invested</small></div><div><strong>41</strong><small>lessons completed</small></div></div>
+            <div className="stats"><div><strong>{Math.round(visiblePaths.reduce((sum, path) => sum + path.progress, 0) / visiblePaths.length)}<span>%</span></strong><small>average completion</small></div><div><strong>{visiblePaths.filter(path => path.progress > 0).length}</strong><small>paths in progress</small></div></div>
             <div className="week-bars">{[35, 53, 38, 78, 64, 92, 42].map((h, i) => <div key={i} className="bar-col"><i style={{height: `${h}%`}} className={i === 5 ? 'today-bar' : ''}/><span>{['M','T','W','T','F','S','S'][i]}</span></div>)}</div>
           </div>
         </section>
 
         <section className="section-heading"><div><p className="eyebrow"><Grid2X2 size={14}/>LEARNING PATHS</p><h2>Build cloud confidence</h2></div><button className="text-button" onClick={() => setActive('Explore')}>Explore all paths <ChevronRight size={17}/></button></section>
         <section className="paths-grid">
-          {paths.map((path) => <article key={path.id} className={`path-card ${selectedPath === path.id ? 'selected' : ''}`} onClick={() => setSelectedPath(path.id)}>
+          {visiblePaths.map((path) => <article key={path.id} className={`path-card ${selectedPath === path.id ? 'selected' : ''}`} onClick={() => setSelectedPath(path.id)}>
             <div className="path-head"><div className="provider-wrap" style={{background:path.accent}}><ProviderMark type={path.icon} small/></div><button className="more" onClick={(e)=>{e.stopPropagation();notify(`${path.name} learning path options`)}}><MoreHorizontal size={19}/></button></div>
             <h3>{path.name}</h3><p>{path.subtitle}</p><div className="path-progress"><div><span>{path.lessons}</span><b>{path.progress}%</b></div><div className="progress-line"><i style={{width:`${path.progress}%`, background:path.color}} /></div></div>
-            <button className="path-action" style={{color:path.color}}>{path.progress ? 'Continue path' : 'Start path'} <ChevronRight size={16}/></button>
+            <button className="path-action" style={{color:path.color}} onClick={event => { event.stopPropagation(); advancePath(path); }}>{path.progress ? 'Save progress' : 'Start path'} <ChevronRight size={16}/></button>
           </article>)}
         </section>
 
@@ -149,19 +151,27 @@ function App({ user, onAccountSignOut }) {
           </div>
           <div className="challenge-card"><div className="challenge-art"><div className="grid-sphere"/><Cloud size={31}/></div><div><p className="eyebrow light">WEEKLY CHALLENGE</p><h3>Architect a resilient app</h3><p>Put your multi-cloud skills to the test in this guided scenario.</p></div><button onClick={() => notify('Challenge added to your learning queue.')}>Take the challenge <ChevronRight size={16}/></button></div>
         </section>
-        <VideoLibrary filter={videoFilter} setFilter={setVideoFilter} onPlay={setActiveVideo}/>
+        <VideoLibrary filter={videoFilter} setFilter={setVideoFilter} onPlay={setActiveVideo}/>{!progressReady && <p className="sync-note">Syncing your learning progress…</p>}
       </div>}
     </section>
-    {loginOpen && <div className="modal-backdrop" onMouseDown={() => setLoginOpen(false)}><form className="login-modal" onSubmit={signIn} onMouseDown={e => e.stopPropagation()}>
-      <button type="button" className="modal-close" onClick={() => setLoginOpen(false)}><X size={18}/></button>
-      <div className="login-lock"><KeyRound size={21}/></div><p className="eyebrow">PRIVATE ACCESS</p><h2>Admin sign in</h2><p className="login-copy">Use the private credentials stored in your local development settings.</p>
-      <label>Email<input type="email" value={email} onChange={e => setEmail(e.target.value)} placeholder="you@example.com" autoComplete="email" required /></label>
-      <label>Password<input type="password" value={password} onChange={e => setPassword(e.target.value)} placeholder="Enter your password" autoComplete="current-password" required /></label>
-      {loginError && <p className="login-error">{loginError}</p>}<button className="login-submit" type="submit"><ShieldCheck size={16}/>Secure sign in</button>
-    </form></div>}
     {activeVideo && <VideoPlayer course={activeVideo} onClose={() => setActiveVideo(null)} />}
     {toast && <div className="toast"><CheckCircle2 size={18}/>{toast}</div>}
   </main>;
+}
+
+function WorkspacePage({ active, user, paths: visiblePaths, onOpenPath, onAdvance, onSignOut }) {
+  const descriptions = {
+    'Explore': ['Explore cloud paths', 'Choose a provider track or build cloud-native fundamentals alongside it.'],
+    'My learning': ['My learning', 'Your saved learning path progress syncs to your account.'],
+    'Labs': ['Hands-on labs', 'Practice the skills that connect cloud concepts to real work.'],
+    'Achievements': ['Achievements', 'Milestones unlock as you build momentum.'],
+    'Settings': ['Account settings', 'Manage your signed-in learning account.']
+  };
+  const [title, description] = descriptions[active] || descriptions.Explore;
+  if (active === 'Settings') return <div className="page-body workspace-page"><section className="workspace-hero"><p className="eyebrow"><Settings size={14}/>ACCOUNT</p><h1>{title}</h1><p>{description}</p></section><section className="settings-panel"><label>SIGNED-IN EMAIL</label><p>{user.email}</p><label>ACCOUNT NAME</label><p>{user.user_metadata?.full_name || 'Not set'}</p><button onClick={onSignOut}><LogOut size={15}/>Sign out securely</button></section></div>;
+  if (active === 'Labs') return <div className="page-body workspace-page"><section className="workspace-hero"><p className="eyebrow"><Terminal size={14}/>PRACTICE</p><h1>{title}</h1><p>{description}</p></section><section className="workspace-grid">{[['Launch a static website','AWS S3 + CloudFront','Deploy a globally available static site.'],['Secure a storage account','Azure RBAC','Apply least-privilege access to cloud resources.'],['Deploy a container','Google Cloud Run','Ship a containerized web service with managed scaling.']].map(([name, tool, copy]) => <article className="workspace-card" key={name}><Terminal size={19}/><h3>{name}</h3><p>{tool} · {copy}</p><button onClick={() => onOpenPath(visiblePaths.find(path => path.id === (tool.includes('AWS') ? 'aws' : tool.includes('Azure') ? 'azure' : 'gcp')))}>Open learning path</button></article>)}</section></div>;
+  if (active === 'Achievements') { const started = visiblePaths.filter(path => path.progress > 0); return <div className="page-body workspace-page"><section className="workspace-hero"><p className="eyebrow"><Trophy size={14}/>MILESTONES</p><h1>{title}</h1><p>{description}</p></section><section className="workspace-grid">{[['First flight', started.length ? 'Unlocked' : 'Start any path', 'Begin your first provider learning path.'],['Cloud explorer', started.length >= 2 ? 'Unlocked' : 'Explore two providers', 'Build fluency across more than one cloud.'],['Cloud finisher', visiblePaths.some(path => path.progress === 100) ? 'Unlocked' : 'Complete a path', 'Finish a full provider learning path.']].map(([name, status, copy]) => <article className="workspace-card" key={name}><div className="achievement-icon"><Trophy size={19}/></div><h3>{name}</h3><p>{status} · {copy}</p></article>)}</section></div>; }
+  return <div className="page-body workspace-page"><section className="workspace-hero"><p className="eyebrow"><Compass size={14}/>LEARNING CATALOG</p><h1>{title}</h1><p>{description}</p></section><section className="workspace-list">{visiblePaths.map(path => <article className="workspace-row" key={path.id}><ProviderMark type={path.icon} small/><div><strong>{path.name} · {path.subtitle}</strong><small>{path.progress}% complete · Next: {path.next}</small></div><button onClick={() => onAdvance(path)}>{path.progress ? 'Save progress' : 'Start path'}</button><button onClick={() => onOpenPath(path)}>Open</button></article>)}</section></div>;
 }
 
 function VideoLibrary({ filter, setFilter, onPlay }) {
