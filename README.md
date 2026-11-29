@@ -18,9 +18,25 @@ cp .env.example .env.local
 npm run dev
 ```
 
-Populate the Supabase values in `.env.local`, then run the SQL migration in `supabase/migrations/20261130_create_profiles.sql` through the Supabase SQL Editor or CLI.
+Populate the Supabase values in `.env.local`, then run both SQL migrations in `supabase/migrations/` through the Supabase SQL Editor or CLI.
 
-For email OTP registration, turn on email confirmations in Supabase and configure the confirmation email template to include `{{ .Token }}`.
+For email OTP registration, turn on email confirmations in Supabase and configure the confirmation email template to include `{{ .Token }}`. Complete one real registration before launching so you verify the delivery and OTP flow end-to-end.
+
+## Deployment
+
+In your hosting provider's environment-variable settings, add `VITE_SUPABASE_URL` and `VITE_SUPABASE_PUBLISHABLE_KEY`, then rebuild the site. Do not add service-role keys to the browser or GitHub.
+
+## Administrator access
+
+The browser does not contain an administrator password. Instead, the app recognizes the Supabase Auth `app_metadata.role` value of `admin`, which can be assigned only from the Supabase Dashboard or a trusted server. For example, in the Supabase SQL Editor, run the following for the owner's account:
+
+```sql
+update auth.users
+set raw_app_meta_data = raw_app_meta_data || '{"role":"admin"}'::jsonb
+where email = 'owner@example.com';
+```
+
+Sign out and back in after changing the role so the account receives a new token.
 
 ## Security
 
