@@ -10,6 +10,7 @@ import './styles.css';
 import './admin.css';
 import './videos.css';
 import './auth.css';
+import './loading.css';
 import { isSupabaseConfigured, supabase } from './lib/supabase';
 
 const paths = [
@@ -183,7 +184,7 @@ function AdminConsole({ notify, signOut }) {
   </div>
 }
 
-function AuthScreen() {
+function AuthScreen({ connectionError = '' }) {
   const [mode, setMode] = useState('signin');
   const [fullName, setFullName] = useState('');
   const [email, setEmail] = useState('');
@@ -219,21 +220,22 @@ function AuthScreen() {
     if (resendError) setError(resendError.message); else setMessage(`A new verification code was sent to ${email}.`);
   };
   const heading = mode === 'signin' ? 'Welcome back' : mode === 'signup' ? 'Create your account' : 'Verify your email';
-  const subtitle = mode === 'signin' ? 'Sign in to continue your cloud learning journey.' : mode === 'signup' ? 'Start your multi-cloud learning journey for free.' : 'Enter the one-time code from your inbox to complete registration.';
+  const subtitle = connectionError || (mode === 'signin' ? 'Sign in to continue your cloud learning journey.' : mode === 'signup' ? 'Start your multi-cloud learning journey for free.' : 'Enter the one-time code from your inbox to complete registration.');
   return <main className="auth-shell"><section className="auth-story"><div className="auth-brand"><div className="auth-orbit"><span/></div>cloudcraft</div><div><h1>Build the cloud skills that move your career forward.</h1><p>One learning space for AWS, Azure, Google Cloud, and the cloud-native tools that bring everything together.</p><div className="auth-points"><div><CheckCircle2 size={15}/>Guided paths</div><div><CheckCircle2 size={15}/>Hands-on labs</div><div><CheckCircle2 size={15}/>Free video courses</div></div></div></section><section className="auth-panel"><form className="auth-card" onSubmit={submit}><p className="eyebrow"><ShieldCheck size={14}/>SECURE LEARNER ACCESS</p><h2>{heading}</h2><p className="auth-subtitle">{subtitle}</p>{!configured ? <div className="setup-note"><strong>Supabase is not connected yet.</strong><br/>Set <code>VITE_SUPABASE_URL</code> and <code>VITE_SUPABASE_PUBLISHABLE_KEY</code> in <code>.env.local</code>, then restart the app.</div> : <>{mode === 'signup' && <label>Full name<input value={fullName} onChange={event => setFullName(event.target.value)} placeholder="Your name" required /></label>}{mode !== 'otp' && <><label>Email<input type="email" value={email} onChange={event => setEmail(event.target.value)} placeholder="you@example.com" autoComplete="email" required /></label><label>Password<input type="password" value={password} onChange={event => setPassword(event.target.value)} placeholder="At least 8 characters" minLength="8" autoComplete={mode === 'signin' ? 'current-password' : 'new-password'} required /></label></>}{mode === 'otp' && <label>6-digit verification code<input className="otp-input" inputMode="numeric" pattern="[0-9]{6}" maxLength="6" value={token} onChange={event => setToken(event.target.value.replace(/\D/g, ''))} placeholder="000000" autoComplete="one-time-code" required /></label>}{error && <p className="auth-error">{error}</p>}{message && <p className="auth-notice">{message}</p>}<button className="auth-button" disabled={loading} type="submit">{loading ? 'Please wait…' : mode === 'signin' ? 'Sign in' : mode === 'signup' ? 'Send verification code' : 'Verify & continue'} <ChevronRight size={16}/></button>{mode === 'signin' && <button type="button" className="auth-switch" onClick={() => reset('signup')}>New here? Create an account</button>}{mode === 'signup' && <button type="button" className="auth-switch" onClick={() => reset('signin')}>Already have an account? Sign in</button>}{mode === 'otp' && <><button type="button" className="auth-switch" disabled={loading} onClick={resend}>Resend code</button><button type="button" className="auth-switch" onClick={() => reset('signin')}>Back to sign in</button></>}</>}</form></section></main>;
 }
 
 function AuthGate() {
   const [session, setSession] = useState(null);
   const [loading, setLoading] = useState(isSupabaseConfigured);
+  const [connectionError, setConnectionError] = useState('');
   useEffect(() => {
     if (!isSupabaseConfigured) return undefined;
-    supabase.auth.getSession().then(({ data }) => { setSession(data.session); setLoading(false); });
+    supabase.auth.getSession().then(({ data, error }) => { if (error) setConnectionError(error.message); setSession(data.session); setLoading(false); }).catch(() => { setConnectionError('Unable to reach Supabase. Check the project URL and publishable key.'); setLoading(false); });
     const { data: listener } = supabase.auth.onAuthStateChange((_event, nextSession) => setSession(nextSession));
     return () => listener.subscription.unsubscribe();
   }, []);
   if (loading) return <div className="auth-loading">Loading secure access…</div>;
-  if (!session) return <AuthScreen/>;
+  if (!session) return <AuthScreen connectionError={connectionError}/>;
   return <App user={session.user} onAccountSignOut={() => supabase.auth.signOut()} />;
 }
 
