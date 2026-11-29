@@ -14,6 +14,8 @@ import './loading.css';
 import './workspace.css';
 import { isSupabaseConfigured, supabase } from './lib/supabase';
 import { fetchLearningProgress, saveLearningProgress } from './lib/learning';
+import { recordDailyVisit } from './lib/engagement';
+import PracticeTerminal from './practice-terminal';
 
 const paths = [
   { id: 'aws', name: 'AWS', subtitle: 'Cloud Practitioner', progress: 64, color: '#ff9900', icon: 'aws', lessons: '18 / 28 lessons', next: 'EC2 pricing models', time: '12 min', accent: '#fff3df' },
@@ -56,6 +58,8 @@ function App({ user, onAccountSignOut }) {
   const [toast, setToast] = useState('');
   const [pathProgress, setPathProgress] = useState({});
   const [progressReady, setProgressReady] = useState(false);
+  const [streak, setStreak] = useState({ current: 0, longest: 0 });
+  const [notificationOpen, setNotificationOpen] = useState(false);
   const [videoFilter, setVideoFilter] = useState('all');
   const [activeVideo, setActiveVideo] = useState(null);
   const displayName = user?.user_metadata?.full_name || user?.email?.split('@')[0] || 'Learner';
@@ -84,6 +88,14 @@ function App({ user, onAccountSignOut }) {
     return () => { activeRequest = false; };
   }, [user.id]);
 
+  useEffect(() => {
+    let mounted = true;
+    recordDailyVisit().then(visit => {
+      if (mounted && visit) setStreak({ current: visit.streak_count, longest: visit.longest_streak });
+    }).catch(() => {});
+    return () => { mounted = false; };
+  }, [user.id]);
+
   const advancePath = async path => {
     const prior = pathProgress[path.id]?.progress ?? 0;
     const nextProgress = Math.min(100, prior + 10);
@@ -105,7 +117,7 @@ function App({ user, onAccountSignOut }) {
       <nav>{nav.map(([Icon, label]) => <button key={label} onClick={() => setActive(label)} className={`nav-item ${active === label ? 'active' : ''}`}><Icon size={19}/><span>{label}</span></button>)}
       {isAdmin && <><p className="nav-label">MANAGEMENT</p><button onClick={() => setActive('Admin')} className={`nav-item admin-nav ${active === 'Admin' ? 'active' : ''}`}><ShieldCheck size={19}/><span>Admin console</span></button></>}</nav>
       <div className="sidebar-bottom">
-        <button className="nav-item" onClick={() => notify('Settings are coming soon.')}><Settings size={19}/><span>Settings</span></button>
+        <button className={`nav-item ${active === 'Settings' ? 'active' : ''}`} onClick={() => setActive('Settings')}><Settings size={19}/><span>Settings</span></button>
         <button className="profile" onClick={() => isAdmin ? setActive('Admin') : setActive('Settings')}><div className="avatar">{initials}</div><div><strong>{displayName}</strong><small>{isAdmin ? 'Administrator' : 'Explorer'}</small></div>{isAdmin ? <ShieldCheck size={18}/> : <MoreHorizontal size={18}/>}</button>
         <button className="nav-item signout-nav" onClick={onAccountSignOut}><LogOut size={18}/><span>Sign out</span></button>
       </div>
@@ -114,13 +126,13 @@ function App({ user, onAccountSignOut }) {
     <section className="content">
       <header className="topbar">
         <div className="crumb"><span>Learning</span><ChevronRight size={15}/><strong>{active}</strong></div>
-        <div className="top-actions">{isAdmin && <button className="admin-chip" onClick={() => setActive('Admin')}><ShieldCheck size={15}/>Admin</button>}<button className="icon-button"><Search size={20}/></button><button className="icon-button bell"><Bell size={20}/><i /></button><div className="top-avatar">{initials}</div></div>
+        <div className="top-actions">{isAdmin && <button className="admin-chip" onClick={() => setActive('Admin')}><ShieldCheck size={15}/>Admin</button>}<button className="icon-button"><Search size={20}/></button><button className="icon-button bell" onClick={() => setNotificationOpen(open => !open)} aria-label="Show notifications"><Bell size={20}/><i /></button><div className="top-avatar">{initials}</div></div>{notificationOpen && <NotificationPopover onClose={() => setNotificationOpen(false)} />}
       </header>
 
-      {active === 'Admin' && isAdmin ? <AdminConsole notify={notify} signOut={() => setActive('Dashboard')} /> : active !== 'Dashboard' ? <WorkspacePage active={active} user={user} paths={visiblePaths} onOpenPath={path => { setSelectedPath(path.id); setActive('Dashboard'); }} onAdvance={advancePath} onSignOut={onAccountSignOut} /> : <div className="page-body">
+      {active === 'Admin' && isAdmin ? <AdminConsole notify={notify} signOut={() => setActive('Dashboard')} /> : active !== 'Dashboard' ? <WorkspacePage active={active} user={user} paths={visiblePaths} streak={streak} onOpenPath={path => { setSelectedPath(path.id); setActive('Dashboard'); }} onAdvance={advancePath} onSignOut={onAccountSignOut} /> : <div className="page-body">
         <section className="welcome-row">
           <div><p className="eyebrow"><Sparkles size={14}/>YOUR LEARNING SPACE</p><h1>Good morning, {firstName} <span>✦</span></h1><p className="intro">You’re making great progress. Keep building your cloud foundation.</p></div>
-          <div className="streak"><div className="flame"><Flame size={21} fill="currentColor" /></div><div><strong>7 day streak</strong><small>Personal best: 14 days</small></div></div>
+          <div className="streak"><div className="flame"><Flame size={21} fill="currentColor" /></div><div><strong>{streak.current} day streak</strong><small>Personal best: {streak.longest} days</small></div></div>
         </section>
 
         <section className="overview-grid">
@@ -159,7 +171,16 @@ function App({ user, onAccountSignOut }) {
   </main>;
 }
 
-function WorkspacePage({ active, user, paths: visiblePaths, onOpenPath, onAdvance, onSignOut }) {
+function NotificationPopover({ onClose }) {
+  const notifications = [
+    ['New weekly challenge', 'Architect a resilient app is ready for you.', 'New'],
+    ['A new Kubernetes lab is available', 'Practice deployment commands in the cloud terminal.', 'Lab'],
+    ['Keep your streak alive', 'Complete a lesson today to extend your streak.', 'Today']
+  ];
+  return <aside className="notification-popover" aria-label="Recent notifications"><div className="notification-header"><div><strong>Notifications</strong><span>Recent updates</span></div><button onClick={onClose} aria-label="Close notifications"><X size={16}/></button></div>{notifications.map(([title, copy, tag]) => <article className="notification-item" key={title}><i>{tag}</i><div><strong>{title}</strong><p>{copy}</p></div></article>)}</aside>;
+}
+
+function WorkspacePage({ active, user, paths: visiblePaths, streak, onOpenPath, onAdvance, onSignOut }) {
   const descriptions = {
     'Explore': ['Explore cloud paths', 'Choose a provider track or build cloud-native fundamentals alongside it.'],
     'My learning': ['My learning', 'Your saved learning path progress syncs to your account.'],
@@ -168,9 +189,9 @@ function WorkspacePage({ active, user, paths: visiblePaths, onOpenPath, onAdvanc
     'Settings': ['Account settings', 'Manage your signed-in learning account.']
   };
   const [title, description] = descriptions[active] || descriptions.Explore;
-  if (active === 'Settings') return <div className="page-body workspace-page"><section className="workspace-hero"><p className="eyebrow"><Settings size={14}/>ACCOUNT</p><h1>{title}</h1><p>{description}</p></section><section className="settings-panel"><label>SIGNED-IN EMAIL</label><p>{user.email}</p><label>ACCOUNT NAME</label><p>{user.user_metadata?.full_name || 'Not set'}</p><button onClick={onSignOut}><LogOut size={15}/>Sign out securely</button></section></div>;
-  if (active === 'Labs') return <div className="page-body workspace-page"><section className="workspace-hero"><p className="eyebrow"><Terminal size={14}/>PRACTICE</p><h1>{title}</h1><p>{description}</p></section><section className="workspace-grid">{[['Launch a static website','AWS S3 + CloudFront','Deploy a globally available static site.'],['Secure a storage account','Azure RBAC','Apply least-privilege access to cloud resources.'],['Deploy a container','Google Cloud Run','Ship a containerized web service with managed scaling.']].map(([name, tool, copy]) => <article className="workspace-card" key={name}><Terminal size={19}/><h3>{name}</h3><p>{tool} · {copy}</p><button onClick={() => onOpenPath(visiblePaths.find(path => path.id === (tool.includes('AWS') ? 'aws' : tool.includes('Azure') ? 'azure' : 'gcp')))}>Open learning path</button></article>)}</section></div>;
-  if (active === 'Achievements') { const started = visiblePaths.filter(path => path.progress > 0); return <div className="page-body workspace-page"><section className="workspace-hero"><p className="eyebrow"><Trophy size={14}/>MILESTONES</p><h1>{title}</h1><p>{description}</p></section><section className="workspace-grid">{[['First flight', started.length ? 'Unlocked' : 'Start any path', 'Begin your first provider learning path.'],['Cloud explorer', started.length >= 2 ? 'Unlocked' : 'Explore two providers', 'Build fluency across more than one cloud.'],['Cloud finisher', visiblePaths.some(path => path.progress === 100) ? 'Unlocked' : 'Complete a path', 'Finish a full provider learning path.']].map(([name, status, copy]) => <article className="workspace-card" key={name}><div className="achievement-icon"><Trophy size={19}/></div><h3>{name}</h3><p>{status} · {copy}</p></article>)}</section></div>; }
+  if (active === 'Settings') return <div className="page-body workspace-page"><section className="workspace-hero"><p className="eyebrow"><Settings size={14}/>ACCOUNT</p><h1>{title}</h1><p>{description}</p></section><section className="settings-panel"><label>SIGNED-IN METHOD</label><p>{user.email || user.phone || 'Account connected'}</p><label>ACCOUNT NAME</label><p>{user.user_metadata?.full_name || 'Not set'}</p><label>LEARNING STREAK</label><p>{streak.current} days · personal best {streak.longest} days</p><button onClick={onSignOut}><LogOut size={15}/>Sign out securely</button></section></div>;
+  if (active === 'Labs') return <div className="page-body workspace-page"><section className="workspace-hero"><p className="eyebrow"><Terminal size={14}/>PRACTICE</p><h1>{title}</h1><p>{description}</p></section><section className="workspace-grid">{[['Launch a static website','AWS S3 + CloudFront','Deploy a globally available static site.'],['Secure a storage account','Azure RBAC','Apply least-privilege access to cloud resources.'],['Deploy a container','Google Cloud Run','Ship a containerized web service with managed scaling.']].map(([name, tool, copy]) => <article className="workspace-card" key={name}><Terminal size={19}/><h3>{name}</h3><p>{tool} · {copy}</p><button onClick={() => onOpenPath(visiblePaths.find(path => path.id === (tool.includes('AWS') ? 'aws' : tool.includes('Azure') ? 'azure' : 'gcp')))}>Open learning path</button></article>)}</section><PracticeTerminal/></div>;
+  if (active === 'Achievements') { const started = visiblePaths.filter(path => path.progress > 0); const achievements = [['First flight', started.length > 0, 'Begin your first provider learning path.'],['Cloud explorer', started.length >= 2, 'Build fluency across more than one cloud.'],['Consistent builder', streak.current >= 7, 'Maintain a seven-day learning streak.'],['Cloud finisher', visiblePaths.some(path => path.progress === 100), 'Finish a full provider learning path.'],['Multi-cloud trailblazer', started.length === visiblePaths.length, 'Start a path in AWS, Azure, and Google Cloud.'],['Certification ready', visiblePaths.filter(path => path.progress === 100).length === visiblePaths.length, 'Complete every provider foundation path.']]; return <div className="page-body workspace-page"><section className="workspace-hero"><p className="eyebrow"><Trophy size={14}/>MILESTONES</p><h1>{title}</h1><p>{description}</p></section><section className="workspace-grid achievements-grid">{achievements.map(([name, unlocked, copy]) => <article className={`workspace-card achievement-card ${unlocked ? 'unlocked' : ''}`} key={name}><div className="achievement-icon">{unlocked ? <Trophy size={19}/> : <Lock size={17}/>}</div><h3>{name}</h3><p>{unlocked ? 'Unlocked' : 'Locked'} · {copy}</p></article>)}</section></div>; }
   return <div className="page-body workspace-page"><section className="workspace-hero"><p className="eyebrow"><Compass size={14}/>LEARNING CATALOG</p><h1>{title}</h1><p>{description}</p></section><section className="workspace-list">{visiblePaths.map(path => <article className="workspace-row" key={path.id}><ProviderMark type={path.icon} small/><div><strong>{path.name} · {path.subtitle}</strong><small>{path.progress}% complete · Next: {path.next}</small></div><button onClick={() => onAdvance(path)}>{path.progress ? 'Save progress' : 'Start path'}</button><button onClick={() => onOpenPath(path)}>Open</button></article>)}</section></div>;
 }
 
@@ -190,48 +211,83 @@ function AdminConsole({ notify, signOut }) {
   return <div className="page-body admin-page">
     <section className="admin-hero"><div><p className="eyebrow light"><ShieldCheck size={14}/>PRIVATE ADMINISTRATION</p><h1>Control center</h1><p>Manage your learning catalog and review platform activity from one private workspace.</p></div><button onClick={signOut}><LogOut size={16}/>Sign out</button></section>
     <section className="admin-stats"><div><UsersRound size={20}/><strong>128</strong><span>active learners</span></div><div><BookOpen size={20}/><strong>70</strong><span>published lessons</span></div><div><Terminal size={20}/><strong>12</strong><span>hands-on labs</span></div><div><Trophy size={20}/><strong>86%</strong><span>course completion</span></div></section>
-    <section className="admin-grid"><div className="admin-card"><div className="card-title"><div><p className="eyebrow"><Layers3 size={14}/>CONTENT STATUS</p><h3>Learning paths</h3></div><button onClick={() => notify('New path creation opened.')}><span>+</span> New path</button></div>{paths.map(path => <div className="admin-row" key={path.id}><ProviderMark type={path.icon} small/><div><strong>{path.name}</strong><small>{path.lessons} · {path.subtitle}</small></div><span className="status published">Published</span><button onClick={() => notify(`${path.name} editor opened.`)}>Manage</button></div>)}</div><div className="admin-card access-card"><Lock size={20}/><p className="eyebrow">ACCESS CONTROL</p><h3>Private by default</h3><p>This console is restricted to a locally configured email and password. Credentials are excluded from Git.</p><button onClick={() => notify('Update VITE_ADMIN_EMAIL and VITE_ADMIN_PASSWORD in .env.local.')}>View setup note <ChevronRight size={16}/></button></div></section>
+    <section className="admin-grid"><div className="admin-card"><div className="card-title"><div><p className="eyebrow"><Layers3 size={14}/>CONTENT STATUS</p><h3>Learning paths</h3></div><button onClick={() => notify('New path creation opened.')}><span>+</span> New path</button></div>{paths.map(path => <div className="admin-row" key={path.id}><ProviderMark type={path.icon} small/><div><strong>{path.name}</strong><small>{path.lessons} · {path.subtitle}</small></div><span className="status published">Published</span><button onClick={() => notify(`${path.name} editor opened.`)}>Manage</button></div>)}</div><div className="admin-card access-card"><Lock size={20}/><p className="eyebrow">ACCESS CONTROL</p><h3>Private by default</h3><p>This console is restricted to accounts whose Supabase Auth role is set to administrator.</p><button onClick={() => notify('Set app_metadata.role to admin in Supabase for the owner account.')}>View setup note <ChevronRight size={16}/></button></div></section>
   </div>
 }
 
 function AuthScreen({ connectionError = '' }) {
   const [mode, setMode] = useState('signin');
+  const [method, setMethod] = useState('email');
   const [fullName, setFullName] = useState('');
   const [email, setEmail] = useState('');
+  const [phone, setPhone] = useState('');
   const [password, setPassword] = useState('');
   const [token, setToken] = useState('');
+  const [otpChannel, setOtpChannel] = useState('email');
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
   const configured = isSupabaseConfigured;
   const reset = next => { setMode(next); setError(''); setMessage(''); setToken(''); };
+  const useMethod = next => { setMethod(next); setError(''); setMessage(''); };
+
   const submit = async event => {
-    event.preventDefault(); setError(''); setMessage(''); setLoading(true);
+    event.preventDefault();
+    setError('');
+    setMessage('');
+    setLoading(true);
     try {
       if (mode === 'signin') {
-        const { error: signInError } = await supabase.auth.signInWithPassword({ email, password });
-        if (signInError) throw signInError;
+        if (method === 'phone') {
+          const { error: phoneError } = await supabase.auth.signInWithOtp({ phone, options: { shouldCreateUser: false } });
+          if (phoneError) throw phoneError;
+          setOtpChannel('phone');
+          setMode('otp');
+          setMessage(`We sent a verification code to ${phone}.`);
+        } else {
+          const { error: signInError } = await supabase.auth.signInWithPassword({ email, password });
+          if (signInError) throw signInError;
+        }
       } else if (mode === 'signup') {
-        const { error: signUpError } = await supabase.auth.signUp({ email, password, options: { data: { full_name: fullName } } });
-        if (signUpError) throw signUpError;
-        setMode('otp'); setMessage(`We sent a verification code to ${email}.`);
+        if (method === 'phone') {
+          const { error: phoneError } = await supabase.auth.signInWithOtp({ phone, options: { data: { full_name: fullName } } });
+          if (phoneError) throw phoneError;
+          setOtpChannel('phone');
+          setMode('otp');
+          setMessage(`We sent a verification code to ${phone}.`);
+        } else {
+          const { error: signUpError } = await supabase.auth.signUp({ email, password, options: { data: { full_name: fullName } } });
+          if (signUpError) throw signUpError;
+          setOtpChannel('email');
+          setMode('otp');
+          setMessage(`We sent a verification code to ${email}.`);
+        }
       } else {
-        const { error: verifyError } = await supabase.auth.verifyOtp({ email, token, type: 'signup' });
+        const verification = otpChannel === 'phone'
+          ? { phone, token, type: 'sms' }
+          : { email, token, type: 'email' };
+        const { error: verifyError } = await supabase.auth.verifyOtp(verification);
         if (verifyError) throw verifyError;
-        setMessage('Email verified. Signing you in…');
+        setMessage('Account verified. Signing you in…');
       }
     } catch (authError) { setError(authError.message || 'Something went wrong. Please try again.'); }
     finally { setLoading(false); }
   };
+
   const resend = async () => {
-    setError(''); setLoading(true);
-    const { error: resendError } = await supabase.auth.resend({ type: 'signup', email });
+    setError('');
+    setLoading(true);
+    const { error: resendError } = otpChannel === 'phone'
+      ? await supabase.auth.signInWithOtp({ phone })
+      : await supabase.auth.resend({ type: 'signup', email });
     setLoading(false);
-    if (resendError) setError(resendError.message); else setMessage(`A new verification code was sent to ${email}.`);
+    if (resendError) setError(resendError.message);
+    else setMessage(`A new verification code was sent to ${otpChannel === 'phone' ? phone : email}.`);
   };
-  const heading = mode === 'signin' ? 'Welcome back' : mode === 'signup' ? 'Create your account' : 'Verify your email';
-  const subtitle = connectionError || (mode === 'signin' ? 'Sign in to continue your cloud learning journey.' : mode === 'signup' ? 'Start your multi-cloud learning journey for free.' : 'Enter the one-time code from your inbox to complete registration.');
-  return <main className="auth-shell"><section className="auth-story"><div className="auth-brand"><div className="auth-orbit"><span/></div>cloudcraft</div><div><h1>Build the cloud skills that move your career forward.</h1><p>One learning space for AWS, Azure, Google Cloud, and the cloud-native tools that bring everything together.</p><div className="auth-points"><div><CheckCircle2 size={15}/>Guided paths</div><div><CheckCircle2 size={15}/>Hands-on labs</div><div><CheckCircle2 size={15}/>Free video courses</div></div></div></section><section className="auth-panel"><form className="auth-card" onSubmit={submit}><p className="eyebrow"><ShieldCheck size={14}/>SECURE LEARNER ACCESS</p><h2>{heading}</h2><p className="auth-subtitle">{subtitle}</p>{!configured ? <div className="setup-note"><strong>Supabase is not connected yet.</strong><br/>Set <code>VITE_SUPABASE_URL</code> and <code>VITE_SUPABASE_PUBLISHABLE_KEY</code> in <code>.env.local</code>, then restart the app.</div> : <>{mode === 'signup' && <label>Full name<input value={fullName} onChange={event => setFullName(event.target.value)} placeholder="Your name" required /></label>}{mode !== 'otp' && <><label>Email<input type="email" value={email} onChange={event => setEmail(event.target.value)} placeholder="you@example.com" autoComplete="email" required /></label><label>Password<input type="password" value={password} onChange={event => setPassword(event.target.value)} placeholder="At least 8 characters" minLength="8" autoComplete={mode === 'signin' ? 'current-password' : 'new-password'} required /></label></>}{mode === 'otp' && <label>6-digit verification code<input className="otp-input" inputMode="numeric" pattern="[0-9]{6}" maxLength="6" value={token} onChange={event => setToken(event.target.value.replace(/\D/g, ''))} placeholder="000000" autoComplete="one-time-code" required /></label>}{error && <p className="auth-error">{error}</p>}{message && <p className="auth-notice">{message}</p>}<button className="auth-button" disabled={loading} type="submit">{loading ? 'Please wait…' : mode === 'signin' ? 'Sign in' : mode === 'signup' ? 'Send verification code' : 'Verify & continue'} <ChevronRight size={16}/></button>{mode === 'signin' && <button type="button" className="auth-switch" onClick={() => reset('signup')}>New here? Create an account</button>}{mode === 'signup' && <button type="button" className="auth-switch" onClick={() => reset('signin')}>Already have an account? Sign in</button>}{mode === 'otp' && <><button type="button" className="auth-switch" disabled={loading} onClick={resend}>Resend code</button><button type="button" className="auth-switch" onClick={() => reset('signin')}>Back to sign in</button></>}</>}</form></section></main>;
+  const heading = mode === 'signin' ? 'Welcome back' : mode === 'signup' ? 'Create your account' : `Verify your ${otpChannel === 'phone' ? 'phone number' : 'email'}`;
+  const subtitle = connectionError || (mode === 'signin' ? 'Sign in to continue your cloud learning journey.' : mode === 'signup' ? 'Choose email or phone verification to start learning.' : `Enter the one-time code sent to your ${otpChannel === 'phone' ? 'phone' : 'inbox'}.`);
+
+  return <main className="auth-shell"><section className="auth-story"><div className="auth-brand"><div className="auth-orbit"><span/></div>cloudcraft</div><div><h1>Build the cloud skills that move your career forward.</h1><p>One learning space for AWS, Azure, Google Cloud, and the cloud-native tools that bring everything together.</p><div className="auth-points"><div><CheckCircle2 size={15}/>Guided paths</div><div><CheckCircle2 size={15}/>Hands-on labs</div><div><CheckCircle2 size={15}/>Free video courses</div></div></div></section><section className="auth-panel"><form className="auth-card" onSubmit={submit}><p className="eyebrow"><ShieldCheck size={14}/>SECURE LEARNER ACCESS</p><h2>{heading}</h2><p className="auth-subtitle">{subtitle}</p>{!configured ? <div className="setup-note"><strong>Supabase is not connected yet.</strong><br/>Set <code>VITE_SUPABASE_URL</code> and <code>VITE_SUPABASE_PUBLISHABLE_KEY</code> in <code>.env.local</code>, then restart the app.</div> : <>{mode !== 'otp' && <div className="auth-methods"><button type="button" className={method === 'email' ? 'selected' : ''} onClick={() => useMethod('email')}>Email</button><button type="button" className={method === 'phone' ? 'selected' : ''} onClick={() => useMethod('phone')}>Phone OTP</button></div>}{mode === 'signup' && <label>Full name<input value={fullName} onChange={event => setFullName(event.target.value)} placeholder="Your name" required /></label>}{mode !== 'otp' && method === 'email' && <><label>Email<input type="email" value={email} onChange={event => setEmail(event.target.value)} placeholder="you@example.com" autoComplete="email" required /></label><label>Password<input type="password" value={password} onChange={event => setPassword(event.target.value)} placeholder="At least 8 characters" minLength="8" autoComplete={mode === 'signin' ? 'current-password' : 'new-password'} required /></label></>}{mode !== 'otp' && method === 'phone' && <><label>Phone number<input type="tel" value={phone} onChange={event => setPhone(event.target.value.replace(/[^\d+]/g, ''))} placeholder="+919876543210" autoComplete="tel" required /></label><p className="auth-hint">Use country code. We’ll send a one-time SMS code.</p></>}{mode === 'otp' && <label>6-digit verification code<input className="otp-input" inputMode="numeric" pattern="[0-9]{6}" maxLength="6" value={token} onChange={event => setToken(event.target.value.replace(/\D/g, ''))} placeholder="000000" autoComplete="one-time-code" required /></label>}{error && <p className="auth-error">{error}</p>}{message && <p className="auth-notice">{message}</p>}<button className="auth-button" disabled={loading} type="submit">{loading ? 'Please wait…' : mode === 'signin' ? method === 'phone' ? 'Send SMS code' : 'Sign in' : mode === 'signup' ? method === 'phone' ? 'Send SMS code' : 'Send email code' : 'Verify & continue'} <ChevronRight size={16}/></button>{mode === 'signin' && <button type="button" className="auth-switch" onClick={() => reset('signup')}>New here? Create an account</button>}{mode === 'signup' && <button type="button" className="auth-switch" onClick={() => reset('signin')}>Already have an account? Sign in</button>}{mode === 'otp' && <><button type="button" className="auth-switch" disabled={loading} onClick={resend}>Resend code</button><button type="button" className="auth-switch" onClick={() => reset('signin')}>Back to sign in</button></>}</>}</form></section></main>;
 }
 
 function AuthGate() {
