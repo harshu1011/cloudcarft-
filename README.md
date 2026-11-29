@@ -6,8 +6,9 @@ A multi-cloud learning dashboard for AWS, Azure, Google Cloud, and cloud-native 
 
 - Guided learning paths for AWS, Azure, and Google Cloud
 - Curated freeCodeCamp video library covering certifications, Docker, Kubernetes, Linux, and networking
-- Supabase authentication with email/password sign-in and OTP registration verification
+- Supabase authentication with email/password registration verification or phone SMS OTP
 - A secure `profiles` table protected by row-level security
+- Daily visit streaks, milestones, notification updates, and a safe simulated cloud terminal
 - Local-only admin controls
 
 ## Run locally
@@ -18,9 +19,11 @@ cp .env.example .env.local
 npm run dev
 ```
 
-Populate the Supabase values in `.env.local`, then run both SQL migrations in `supabase/migrations/` through the Supabase SQL Editor or CLI.
+Populate the Supabase values in `.env.local`, then run every SQL migration in `supabase/migrations/` through the Supabase SQL Editor or CLI.
 
 For email OTP registration, turn on email confirmations in Supabase and configure the confirmation email template to include `{{ .Token }}`. Complete one real registration before launching so you verify the delivery and OTP flow end-to-end.
+
+For phone OTP, enable the **Phone** provider in Supabase Auth and configure an SMS provider such as Twilio. Phone numbers must include their country code (for example, `+919876543210`). This is configured in the Supabase Dashboard because SMS-provider credentials must remain private.
 
 ## Deployment
 
